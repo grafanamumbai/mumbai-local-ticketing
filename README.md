@@ -30,14 +30,17 @@ The runner keeps the last 15 runs in memory and serializes experiments. Restarti
 
 ## Services and ports
 
-| Service | Port | API docs / UI | Database |
-|---|---|---|---|
-| frontend (commuter UI) | 8080 | http://localhost:8080 | none |
-| booking-service | 8001 | http://localhost:8001/docs | booking_db |
-| seat-service | 8002 | http://localhost:8002/docs | seat_db |
-| payment-service | 8003 | http://localhost:8003/docs | payment_db |
-| notification-service | 8004 | http://localhost:8004/docs | notification_db |
-| mock-gateway (payment provider) | 8005 | http://localhost:8005/docs | none |
+| Service | Port | Local URL | ngrok URL | Database |
+|---|---|---|---|---|
+| Grafana (dashboards, alerts, apps) | 3000 | http://localhost:3000 | https://snippet-heading-gallon.ngrok-free.dev | none |
+| frontend (commuter UI) | 8080 | http://localhost:8080 | not exposed | none |
+| booking-service | 8001 | http://localhost:8001/docs | not exposed | booking_db |
+| seat-service | 8002 | http://localhost:8002/docs | not exposed | seat_db |
+| payment-service | 8003 | http://localhost:8003/docs | not exposed | payment_db |
+| notification-service | 8004 | http://localhost:8004/docs | not exposed | notification_db |
+| mock-gateway (payment provider) | 8005 | http://localhost:8005/docs | not exposed | none |
+
+Only Grafana is tunnelled through ngrok. The free ngrok address changes whenever the tunnel restarts.
 
 | Observability | Port |
 |---|---|
