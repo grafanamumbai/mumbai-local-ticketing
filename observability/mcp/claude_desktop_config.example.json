@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "grafana": {
+      "command": "C:\\Users\\<you>\\bin\\mcp-grafana.exe",
+      "args": ["-t", "stdio"],
+      "env": {
+        "GRAFANA_URL": "http://localhost:3000"
+      }
+    }
+  }
+}
