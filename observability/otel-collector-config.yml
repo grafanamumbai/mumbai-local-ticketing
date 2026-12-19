@@ -11,6 +11,29 @@ processors:
   batch:
 
   # PII safety net: whatever a service forgot to mask, e-mail addresses never reach Tempo or Loki.
+  # Cost: nobody alerts on payload sizes, and these histograms are ~1000 series.
+  filter/drop_size_metrics:
+    error_mode: ignore
+    metrics:
+      metric:
+        - 'name == "http.server.request.size" or name == "http.server.response.size"'
+
+  # Cardinality hygiene for every metric: one stable `service` label, drop labels that are
+  # unbounded (Host header, container IP) or per-booking, and fold unmatched URLs into "other".
+  transform/metrics:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          - 'set(attributes["service"], resource.attributes["service.name"]) where attributes["service"] == nil'
+          - 'delete_key(attributes, "http.host")'
+          - 'delete_key(attributes, "http.server_name")'
+          - 'delete_key(attributes, "net.host.port")'
+          - 'delete_key(attributes, "http.flavor")'
+          - 'delete_key(attributes, "http.scheme")'
+          - 'set(attributes["http.target"], "other") where attributes["http.status_code"] == 404'
+          - 'delete_matching_keys(attributes, "(?i)^(booking[._]?id|seat[._]?no|customer[._]?email|idem[._]?key)$")'
+
   transform/pii:
     error_mode: ignore
     trace_statements:
@@ -38,6 +61,7 @@ exporters:
 
   prometheus:
     endpoint: 0.0.0.0:8889
+    enable_open_metrics: true   # needed so exemplars (trace_id) reach Prometheus
 
   debug:
     verbosity: basic
@@ -51,7 +75,7 @@ service:
 
     metrics:
       receivers: [otlp]
-      processors: [batch]
+      processors: [filter/drop_size_metrics, transform/metrics, batch]
       exporters: [prometheus, debug]
 
     logs:

@@ -14,9 +14,12 @@ from collections import OrderedDict
 from contextlib import nullcontext
 
 log = logging.getLogger("telemetry")
+_SERVICE = "unknown"
 
 
 def setup(service_name: str) -> None:
+    global _SERVICE
+    _SERVICE = service_name
     endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
     if not endpoint:
         return
@@ -147,7 +150,7 @@ def expiry_span(booking_ids: list):
         return nullcontext()
 
 
-def record_refund_required(booking_id: str, payment_id, amount_inr, reason: str) -> None:
+def record_refund_required(booking_id: str, payment_id, amount_inr, reason: str, event_id=None) -> None:
     """Paid but the seats were already released: an ERROR span + event tied to the booking."""
     try:
         from opentelemetry import trace
@@ -161,5 +164,78 @@ def record_refund_required(booking_id: str, payment_id, amount_inr, reason: str)
             span.set_status(Status(StatusCode.ERROR, "paid but seats released; refund required"))
             span.add_event("REFUND_REQUIRED", attrs)
         annotate({"refund.required": True, "booking.id": booking_id})
+        corridor = {"route_corridor": corridor_of(event_id)}
+        count("refund_required", corridor, description="Paid but seats released (money in limbo)")
+        count("refund_required_inr", corridor, value=float(amount_inr or 0),
+              description="Rupees paid but not ticketed, awaiting refund")
+    except Exception:
+        pass
+
+
+# ------------------------------------------------------------------ business metrics
+# Labels are an ALLOWLIST with bounded values, so a booking id, seat number, e-mail or
+# idempotency key can never become a Prometheus label, whatever a caller passes in.
+_CORRIDORS = {1: "western", 2: "central", 3: "harbour"}
+_ALLOWED_LABELS = ("route_corridor", "status", "error_code", "outcome")
+_CODE = re.compile(r"^[A-Z][A-Z0-9_]{1,47}$")
+_INSTRUMENTS: dict = {}
+_INSTRUMENTS_LOCK = threading.Lock()
+
+
+def corridor_of(event_id) -> str:
+    """Event id -> Mumbai Local line (bounded: western | central | harbour | other)."""
+    try:
+        return _CORRIDORS.get(int(event_id), "other")
+    except (TypeError, ValueError):
+        return "other"
+
+
+def _labels(attrs: dict | None) -> dict:
+    out = {"service": _SERVICE}
+    for key in _ALLOWED_LABELS:
+        value = (attrs or {}).get(key)
+        if value is None:
+            continue
+        value = str(value)
+        if key == "error_code" and not _CODE.match(value):
+            value = "OTHER"
+        out[key] = value[:32]
+    return out
+
+
+def count(name: str, attrs: dict | None = None, value: float = 1, description: str = "") -> None:
+    """Increment a counter (exported as <name>_total). Never raises."""
+    try:
+        from opentelemetry import metrics
+        with _INSTRUMENTS_LOCK:
+            counter = _INSTRUMENTS.get(name)
+            if counter is None:
+                counter = metrics.get_meter("mumbai-local").create_counter(name, description=description)
+                _INSTRUMENTS[name] = counter
+        counter.add(value, _labels(attrs))
+    except Exception:
+        pass
+
+
+def gauge(name: str, read, description: str = "") -> None:
+    """Register an observable gauge once. read() -> [(attrs, value), ...], called every export."""
+    try:
+        from opentelemetry import metrics
+        from opentelemetry.metrics import Observation
+        with _INSTRUMENTS_LOCK:
+            if name in _INSTRUMENTS:
+                return
+
+            def _callback(options):
+                try:
+                    from opentelemetry.instrumentation.utils import suppress_instrumentation
+                    with suppress_instrumentation():   # no span for the gauge's own DB query
+                        rows = read()
+                    return [Observation(v, _labels(a)) for a, v in rows]
+                except Exception:
+                    return []
+
+            _INSTRUMENTS[name] = metrics.get_meter("mumbai-local").create_observable_gauge(
+                name, callbacks=[_callback], description=description)
     except Exception:
         pass

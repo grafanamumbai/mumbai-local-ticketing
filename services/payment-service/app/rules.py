@@ -92,6 +92,7 @@ def process_payment(
                 saved_body.get("message", "Payment failed"),
             )
 
+        telemetry.count("idempotent_replays")
         log.info("Idempotent payment replay for booking %s", booking_id)
         return saved_body
 
@@ -135,7 +136,9 @@ def process_payment(
         )
         response.raise_for_status()
         gateway_body = response.json()
+        telemetry.count("gateway_calls", {"outcome": "ok"})
     except (httpx.HTTPError, ValueError) as exc:
+        telemetry.count("gateway_calls", {"outcome": "timeout" if isinstance(exc, httpx.TimeoutException) else "error"})
         log.warning("Payment gateway unavailable: %s", type(exc).__name__)
         body = {
             "code": "PAYMENT_GATEWAY_UNAVAILABLE",

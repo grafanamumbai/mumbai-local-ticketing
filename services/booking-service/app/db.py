@@ -194,6 +194,15 @@ def count_by_status() -> dict[str, int]:
     return {status: n for status, n in rows}
 
 
+def held_unpaid_by_event(now: datetime) -> list[tuple[int, float, int]]:
+    """(event_id, rupees, bookings) for HELD bookings whose hold is still live. Read-only; feeds metrics."""
+    stmt = (select(bookings.c.event_id, func.coalesce(func.sum(bookings.c.amount), 0), func.count())
+            .where(bookings.c.status == "HELD", bookings.c.hold_expires_at >= now)
+            .group_by(bookings.c.event_id))
+    with get_engine().connect() as conn:
+        return [(int(e), float(a), int(n)) for e, a, n in conn.execute(stmt).all()]
+
+
 # --------------------------------------------------------- idempotency keys
 def idem_begin(idem_key: str, booking_id: str, request_hash: str, now: datetime) -> dict | None:
     """Try to claim an Idempotency-Key.

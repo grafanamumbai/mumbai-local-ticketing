@@ -49,6 +49,8 @@ def _load(booking_id: str) -> dict:
     if b["status"] == rules.HELD and rules.is_hold_expired(b["hold_expires_at"], now):
         if db.mark_expired(booking_id, now, _stale_before(now)):
             log.info("booking expired (found on read)", extra={"bookingId": booking_id})
+            telemetry.count("booking_transitions", {"route_corridor": telemetry.corridor_of(b["event_id"]),
+                                                    "status": rules.EXPIRED})
         b = db.get_booking(booking_id)
     return b
 
@@ -85,6 +87,8 @@ def create_booking(event_id: int, seats: list[str], customer_email: str) -> dict
         raise
 
     telemetry.remember(booking_id)   # lets a later REFUND_REQUIRED span link back to this trace
+    telemetry.count("booking_transitions", {"route_corridor": telemetry.corridor_of(event_id),
+                                            "status": rules.HELD})
     log.info("booking created", extra={"bookingId": booking_id, "seats": seats,
                                        "status": rules.HELD})
     return _view(db.get_booking(booking_id))
@@ -101,6 +105,7 @@ def pay_with_idempotency(booking_id: str, idem_key: str, path: str) -> tuple[int
     existing = db.idem_begin(idem_key, booking_id, req_hash, clock.now())
     if existing is not None:
         rules.check_idempotent_repeat(existing["request_hash"], existing["status"], req_hash)
+        telemetry.count("idempotent_replays")
         log.info("idempotent replay: returning saved response",
                  extra={"bookingId": booking_id, "idempotencyKey": idem_key,
                         "savedStatus": existing["response_code"]})
@@ -138,13 +143,17 @@ def pay(booking_id: str, idem_key: str) -> dict:
                        "Another payment for this booking is in progress")
 
     # Step 1: charge. On any failure the booking stays HELD and can be paid again.
+    corridor = telemetry.corridor_of(b["event_id"])
     try:
         payment = clients.charge(booking_id, b["amount"], idem_key)
     except AppError as exc:
+        telemetry.count("payment_outcomes", {"route_corridor": corridor, "outcome": "failed",
+                                             "error_code": exc.code})
         db.release_pay_lock(booking_id, idem_key, clock.now())
         log.warning("payment failed; booking stays HELD: %s", exc.code,
                     extra={"bookingId": booking_id})
         raise
+    telemetry.count("payment_outcomes", {"route_corridor": corridor, "outcome": "charged"})
     payment_id = str(payment.get("paymentId") or payment.get("id") or "") or None
     log.info("payment approved", extra={"bookingId": booking_id, "paymentId": payment_id})
 
@@ -158,7 +167,7 @@ def pay(booking_id: str, idem_key: str) -> dict:
         db.mark_expired(booking_id, clock.now(), _stale_before(clock.now()))
         log.error("REFUND_REQUIRED: paid but seats could not be confirmed (%s)", rej.code,
                   extra={"bookingId": booking_id, "paymentId": payment_id})
-        telemetry.record_refund_required(booking_id, payment_id, b["amount"], rej.code)
+        telemetry.record_refund_required(booking_id, payment_id, b["amount"], rej.code, b["event_id"])
         raise AppError(409, "HOLD_EXPIRED",
                        f"Seats were released before confirmation; payment {payment_id} "
                        "must be refunded")
@@ -176,6 +185,7 @@ def pay(booking_id: str, idem_key: str) -> dict:
                   extra={"bookingId": booking_id, "paymentId": payment_id})
         raise AppError(409, "INVALID_STATE_CHANGE", "Booking changed while it was being paid")
     log.info("booking confirmed", extra={"bookingId": booking_id, "status": rules.CONFIRMED})
+    telemetry.count("booking_transitions", {"route_corridor": corridor, "status": rules.CONFIRMED})
 
     # Step 4: notification is best effort and cannot undo the booking.
     clients.notify(booking_id, "BOOKING_CONFIRMED",
@@ -197,6 +207,8 @@ def cancel(booking_id: str) -> dict:
         raise AppError(409, "PAYMENT_IN_PROGRESS",
                        "Booking is being paid right now and cannot be cancelled")
     log.info("booking cancelled", extra={"bookingId": booking_id, "status": rules.CANCELLED})
+    telemetry.count("booking_transitions", {"route_corridor": telemetry.corridor_of(b["event_id"]),
+                                            "status": rules.CANCELLED})
 
     # Booking is CANCELLED first, seats freed second: if the release call fails,
     # Seat's expiry job frees them within HOLD_SECONDS, and nobody can pay meanwhile.
@@ -212,4 +224,22 @@ def expire_due() -> dict:
     now = clock.now()
     count = db.expire_due_bookings(now, _stale_before(now))
     log.info("expiry run", extra={"expiredCount": count})
+    if count:
+        telemetry.count("booking_transitions", {"route_corridor": "all", "status": rules.EXPIRED}, value=count)
     return {"expiredCount": count}
+
+
+
+# ------------------------------------------------- metrics: money sitting in unpaid holds
+def _held_unpaid(index: int):
+    """[(labels, value)] per corridor: 1 = rupees held and not yet paid, 2 = number of bookings."""
+    per_corridor: dict[str, float] = {}
+    for event_id, amount, n in db.held_unpaid_by_event(clock.now()):
+        key = telemetry.corridor_of(event_id)
+        per_corridor[key] = per_corridor.get(key, 0) + (amount if index == 1 else n)
+    return [({"route_corridor": k}, v) for k, v in per_corridor.items()]
+
+
+telemetry.gauge("held_unpaid_inr", lambda: _held_unpaid(1),
+                "Rupees in live HELD bookings that are not paid yet (revenue at risk)")
+telemetry.gauge("held_unpaid_bookings", lambda: _held_unpaid(2), "Live HELD bookings not paid yet")

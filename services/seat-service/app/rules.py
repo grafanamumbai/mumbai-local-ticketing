@@ -96,4 +96,8 @@ def expire_holds() -> dict:
     except Exception:
         due = []
     with telemetry.expiry_span(due):
-        return {"expiredCount": db.expire_holds(now)}
+        expired = db.expire_holds(now)
+    if expired:
+        telemetry.count("holds_expired", value=expired,
+                        description="Seat holds released because the hold time ran out")
+    return {"expiredCount": expired}
