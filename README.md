@@ -52,6 +52,36 @@ Only Grafana is tunnelled through ngrok. The free ngrok address changes whenever
 
 Flow of a booking: `booking-service -> seat-service (DB) -> payment-service -> mock-gateway`, then `-> notification-service`.
 
+## Bug and weakness checks
+
+Each check was run on 19 Dec 2026 against the local stack. Checks used the commuter frontend and Grafana in Chrome, `scripts/rush_hour_sim.py`, and the mock-gateway modes (`POST localhost:8005/admin/mode`). ✅ means the check was run and the behaviour showed up in the app and in Grafana as described. An empty cell means it did not fully show up.
+
+| ID | Bug or weakness | Severity | Status | Check performed |
+|---|---|---|---|---|
+| BUG-01 | Payment successful but ticket not issued | Critical | Confirmed design gap | ✅ |
+| BUG-02 | Payment recovery blocked after hold expiry | Critical | Static code finding | ✅ |
+| BUG-03 | Booking confirmation failure after seat purchase | High | Static code finding | ✅ |
+| BUG-04 | Sensitive information in application logs | High | Partial confirmation | ✅ |
+| BUG-05 | Health endpoint reports UP without checking database | Medium | Confirmed | ✅ |
+| BUG-06 | Notification delivery failures | High | Documented gap | ✅ |
+| BUG-07 | Concurrent payment and expiry conflicts | High | Requires concurrency testing | ✅ |
+| BUG-08 | Duplicate payment after an ambiguous gateway failure | Critical | Requires verification | ✅ |
+| BUG-09 | Rush-hour traffic causes increased latency, request timeouts and booking failures | High | Requires load testing | |
+| BUG-10 | Mock payment gateway failures, delayed responses and inconsistent payment outcomes | Critical | Requires gateway failure testing | ✅ |
+
+What each check showed:
+
+- **BUG-01.** Operations console, Simulation, **Paid without a ticket** (Central). The receipt read "₹35 requires refund", `refund_required_inr_total` rose by 35 for central, and the *Paid without ticket* alert fired.
+- **BUG-02.** Frontend, gateway `down`: pay returned 503 `PAYMENT_GATEWAY_UNAVAILABLE` and the booking stayed HELD. After the 30-second hold, the retry returned 409 `HOLD_EXPIRED`. Loki for the booking shows "payment failed; booking stays HELD", then "booking expired".
+- **BUG-03.** Frontend, seat-service paused during pay: 503 `SEAT_SERVICE_UNAVAILABLE` after 3.1 s. Loki shows "payment taken but Seat unavailable; retry with the same key". A same-key retry confirmed it without a second charge.
+- **BUG-04.** `GET /api/v1/bookings/<email>`: Loki and Tempo hold only `[REDACTED_EMAIL]`. The 404 response body and the container's stdout access log still show the raw address.
+- **BUG-05.** MySQL stopped: seat-service `/health` still returned `{"status":"UP"}`. Seat reads hung and `POST /bookings` returned 503 `SEAT_SERVICE_UNAVAILABLE`. The dashboard logged "call to seat timed out after 3.0s".
+- **BUG-06.** Frontend bookings came back CONFIRMED with HTTP 200 while Loki logged "notification answered 503; booking unaffected". The *Notification drops* panel reached 100%.
+- **BUG-07.** Gateway `limbo` (3.5 s); pay clicked with 2 seconds of hold left. The result was 409 `HOLD_EXPIRED` after 3.65 s. Loki shows "payment approved" followed by "REFUND_REQUIRED: paid but seats could not be confirmed (HOLD_EXPIRED)".
+- **BUG-08.** Gateway `slow`: pay returned 503 after 5.0 s. A same-key retry after recovery returned 200 CONFIRMED. Loki for mock-gateway shows two "charge requested" lines for the same booking, one in mode `slow` and one in mode `ok`.
+- **BUG-09.** Rush mode at 15 req/s for 75 s, then 40 req/s for 30 s. Of 1,037 and 1,332 booking attempts, 1,023 and 1,319 were rejected with 409 `SEAT_UNAVAILABLE`, and the *High seat-hold expiry* alert fired. p95 stayed under 1 s with no 5xx or timeouts. The seat inventory was sold out, so most requests ended early, and the latency and timeout part did not show up at this load.
+- **BUG-10.** `down`: four payments failed in 0.1 s. `slow`: three payments returned 503 at 5 s and the bookings were cancelled. Tempo still shows the gateway's `/charge` spans for those payments lasting 10 s and returning 200 (approved). The dashboard showed 69.6% gateway success, error-budget burn 30.4 and p95 10 s. The gateway latency alert went to Pending. A longer `mystery` run fired the SLO burn and latency alerts.
+
 ## Quick start
 
 Requirements: Docker Desktop (running), designed for 8-16 GB laptops. Python 3.11+ is needed only for the helper scripts.
