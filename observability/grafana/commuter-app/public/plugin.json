@@ -1,0 +1,19 @@
+{
+  "type": "app",
+  "id": "monsoon-commuter-app",
+  "name": "Monsoon Signals",
+  "info": {
+    "author": {"name": "Monsoon Signals"},
+    "description": "Mumbai Local ticketing operations and live booking experiments.",
+    "logos": {"small": "logo.svg", "large": "logo.svg"},
+    "keywords": ["ticketing", "scenes", "observability"],
+    "version": "1.0.1",
+    "updated": "2026-12-19"
+  },
+  "dependencies": {"grafanaDependency": ">=11.4.0 <12.0.0", "plugins": []},
+  "includes": [{"type":"page","name":"Operations console","path":"/a/monsoon-commuter-app/overview","addToNav":true,"defaultNav":true}],
+  "routes": [
+    {"path":"history/runs","url":"http://scenario-runner:8090/runs","method":"GET","reqRole":"Viewer"},
+    {"path":"simulate/runs","url":"http://scenario-runner:8090/runs","method":"POST","reqRole":"Editor"}
+  ]
+}

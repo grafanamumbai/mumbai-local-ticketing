@@ -1,0 +1,3 @@
+node_modules/
+# The prebuilt plugin is committed so docker compose can mount it without a Node build
+!dist/

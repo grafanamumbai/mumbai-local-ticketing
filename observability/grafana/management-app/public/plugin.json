@@ -1,0 +1,17 @@
+{
+  "type": "app",
+  "id": "monsoon-management-app",
+  "name": "Mumbai Local Management",
+  "info": {
+    "author": {"name": "Monsoon Signals"},
+    "description": "Management view: ticket revenue, estimated losses from incidents, and a make-or-buy model for payment-gateway downtime.",
+    "logos": {"small": "logo.svg", "large": "logo.svg"},
+    "keywords": ["business", "scenes", "make-or-buy", "ticketing"],
+    "version": "1.0.5",
+    "updated": "2026-12-19"
+  },
+  "dependencies": {"grafanaDependency": ">=11.4.0 <12.0.0", "plugins": []},
+  "includes": [
+    {"type": "page", "name": "Business & losses", "path": "/a/monsoon-management-app/overview", "addToNav": true, "defaultNav": true}
+  ]
+}
