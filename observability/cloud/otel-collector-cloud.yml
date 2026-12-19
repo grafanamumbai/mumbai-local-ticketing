@@ -1,0 +1,41 @@
+# Grafana Cloud fan-out (opt-in). docker-compose.cloud.yml merges this file on top of
+# ../otel-collector-config.yml; without it the Collector runs exactly as before.
+#
+# Why the local stack cannot break:
+# - Cloud is one more exporter after the same processors (health filter, PII redaction,
+#   tail sampling, cardinality transforms), so Grafana Cloud gets the same data as local.
+# - Every pipeline ends in `batch`, which exports in the background: a cloud error is logged
+#   by the Collector, never returned to the services, and never stops Tempo, Loki or Prometheus.
+# - Queue and retries are bounded, so a long cloud outage cannot grow Collector memory.
+extensions:
+  basicauth/grafanacloud:
+    client_auth:
+      username: ${env:GRAFANA_CLOUD_INSTANCE_ID}
+      password: ${env:GRAFANA_CLOUD_API_TOKEN}
+
+exporters:
+  otlphttp/grafanacloud:
+    endpoint: ${env:GRAFANA_CLOUD_OTLP_ENDPOINT}
+    auth:
+      authenticator: basicauth/grafanacloud
+    timeout: 10s
+    sending_queue:
+      enabled: true
+      num_consumers: 2
+      queue_size: 200
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+      max_elapsed_time: 120s
+
+# Lists replace (not extend) the base file's lists, so the local exporters are repeated here.
+service:
+  extensions: [basicauth/grafanacloud]
+  pipelines:
+    traces:
+      exporters: [otlp/tempo, debug, otlphttp/grafanacloud]
+    metrics:
+      exporters: [prometheus, debug, otlphttp/grafanacloud]
+    logs:
+      exporters: [otlphttp/loki, debug, otlphttp/grafanacloud]

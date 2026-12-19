@@ -1,0 +1,11 @@
+# Opt-in: also send traces, metrics and logs to Grafana Cloud.
+#   docker compose -f docker-compose.yml -f docker-compose.cloud.yml up -d otel-collector
+# Back to local-only:
+#   docker compose up -d otel-collector
+# Credentials: observability/cloud/grafana-cloud.env (git-ignored), see observability/cloud/README.md.
+services:
+  otel-collector:
+    command: ["--config=/etc/otelcol-contrib/config.yaml", "--config=/etc/otelcol-contrib/cloud.yaml"]
+    env_file: ./observability/cloud/grafana-cloud.env
+    volumes:
+      - ./observability/cloud/otel-collector-cloud.yml:/etc/otelcol-contrib/cloud.yaml:ro
