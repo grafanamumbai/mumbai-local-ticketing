@@ -7,7 +7,7 @@ Endpoints:
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from .. import db
+from .. import db, telemetry
 from ..errors import AppError
 from ..logging_setup import setup_logging
 from ..rules import validate_type
@@ -43,6 +43,7 @@ def _to_out(row: db.Notification) -> NotificationOut:
 
 @router.post("", status_code=201)
 def create_notification(body: NotificationCreate):
+    telemetry.annotate({"booking.id": body.bookingId, "notification.type": body.type})
     if not validate_type(body.type):
         raise AppError(400, "VALIDATION_ERROR", "type must be a non-empty string up to 64 chars")
 

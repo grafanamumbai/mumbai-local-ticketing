@@ -14,7 +14,7 @@ import logging
 import uuid
 from datetime import timedelta
 
-from . import clients, clock, config, db, rules
+from . import clients, clock, config, db, rules, telemetry
 from .errors import AppError, error_body
 
 log = logging.getLogger("booking-service")
@@ -58,6 +58,8 @@ def create_booking(event_id: int, seats: list[str], customer_email: str) -> dict
     seats = rules.check_requested_seats(seats, config.MAX_SEATS_PER_BOOKING)
     amount = rules.booking_amount(len(seats), config.SEAT_PRICE)
     booking_id = str(uuid.uuid4())   # created here so Seat can store it with the hold
+    telemetry.annotate({"booking.id": booking_id, "booking.event_id": event_id,
+                        "booking.seat_count": len(seats), "booking.amount_inr": amount})
 
     # Read the clock BEFORE Seat starts its hold: our expiry is then never later than
     # Seat's, so Booking never accepts a payment for a hold that Seat already dropped.
@@ -82,6 +84,7 @@ def create_booking(event_id: int, seats: list[str], customer_email: str) -> dict
         clients.release_seats(booking_id, event_id, seats)
         raise
 
+    telemetry.remember(booking_id)   # lets a later REFUND_REQUIRED span link back to this trace
     log.info("booking created", extra={"bookingId": booking_id, "seats": seats,
                                        "status": rules.HELD})
     return _view(db.get_booking(booking_id))
@@ -120,6 +123,7 @@ def pay_with_idempotency(booking_id: str, idem_key: str, path: str) -> tuple[int
 
 
 def pay(booking_id: str, idem_key: str) -> dict:
+    telemetry.annotate({"booking.id": booking_id})
     b = _load(booking_id)
     now = clock.now()
     # BR3: only a HELD, unexpired booking can be paid.
@@ -154,6 +158,7 @@ def pay(booking_id: str, idem_key: str) -> dict:
         db.mark_expired(booking_id, clock.now(), _stale_before(clock.now()))
         log.error("REFUND_REQUIRED: paid but seats could not be confirmed (%s)", rej.code,
                   extra={"bookingId": booking_id, "paymentId": payment_id})
+        telemetry.record_refund_required(booking_id, payment_id, b["amount"], rej.code)
         raise AppError(409, "HOLD_EXPIRED",
                        f"Seats were released before confirmation; payment {payment_id} "
                        "must be refunded")
@@ -181,6 +186,7 @@ def pay(booking_id: str, idem_key: str) -> dict:
 
 # ---------------------------------------------------------------- cancel
 def cancel(booking_id: str) -> dict:
+    telemetry.annotate({"booking.id": booking_id})
     b = _load(booking_id)
     rules.ensure_transition(b["status"], rules.CANCELLED)
 

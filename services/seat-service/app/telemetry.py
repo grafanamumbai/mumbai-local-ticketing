@@ -7,6 +7,11 @@ propagation across HTTP calls and a span for every MySQL statement.
 """
 import logging
 import os
+import re
+import threading
+import time
+from collections import OrderedDict
+from contextlib import nullcontext
 
 log = logging.getLogger("telemetry")
 
@@ -49,3 +54,112 @@ def setup(service_name: str) -> None:
         log.info("OpenTelemetry enabled for %s -> %s", service_name, endpoint)
     except Exception:  # telemetry must never stop the service from starting
         log.exception("OpenTelemetry setup failed; continuing without it")
+
+
+# --------------------------------------------------------------------------- PII masking
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
+
+def _mask_email(m: "re.Match") -> str:
+    local, _, domain = m.group(0).partition("@")
+    return f"{local[:1]}***@{domain}"
+
+
+def mask_pii(text):
+    """Mask e-mail addresses (d***@example.com). Non-strings are returned unchanged."""
+    return _EMAIL.sub(_mask_email, text) if isinstance(text, str) else text
+
+
+# ------------------------------------------------------------------ span helpers
+# All helpers are best effort: a telemetry problem must never affect a booking.
+def annotate(attrs: dict) -> None:
+    """Set attributes on the current span (strings are PII-masked)."""
+    try:
+        from opentelemetry import trace
+        span = trace.get_current_span()
+        if span.is_recording():
+            for key, value in attrs.items():
+                if value is not None:
+                    span.set_attribute(key, mask_pii(value))
+    except Exception:
+        pass
+
+
+def add_event(name: str, attrs: dict | None = None) -> None:
+    try:
+        from opentelemetry import trace
+        span = trace.get_current_span()
+        if span.is_recording():
+            span.add_event(name, {k: mask_pii(v) for k, v in (attrs or {}).items() if v is not None})
+    except Exception:
+        pass
+
+
+# Remembers the trace that created each hold/booking, so later work with no parent request
+# (the expiry job, a REFUND_REQUIRED limbo event) can point back at it with a span link.
+# In memory and bounded: after a restart the link is skipped and `booking.id` still finds the trail.
+_HOLDS: "OrderedDict[str, tuple]" = OrderedDict()
+_HOLDS_LOCK = threading.Lock()
+_HOLDS_MAX = 5000
+_HOLDS_TTL_SECONDS = 1800
+
+
+def remember(booking_id: str) -> None:
+    try:
+        from opentelemetry import trace
+        ctx = trace.get_current_span().get_span_context()
+        if not ctx.is_valid:
+            return
+        now = time.monotonic()
+        with _HOLDS_LOCK:
+            _HOLDS[booking_id] = (ctx, now)
+            _HOLDS.move_to_end(booking_id)
+            while len(_HOLDS) > _HOLDS_MAX or (_HOLDS and now - next(iter(_HOLDS.values()))[1] > _HOLDS_TTL_SECONDS):
+                _HOLDS.popitem(last=False)
+    except Exception:
+        pass
+
+
+def _links_for(booking_ids, reason: str) -> list:
+    from opentelemetry.trace import Link
+    links = []
+    with _HOLDS_LOCK:
+        for bid in booking_ids[:50]:
+            item = _HOLDS.get(bid)
+            if item:
+                links.append(Link(item[0], {"link.reason": reason, "booking.id": bid}))
+    return links
+
+
+def expiry_span(booking_ids: list):
+    """Span around one expiry sweep that released holds; linked to each booking's creating trace."""
+    if not booking_ids:
+        return nullcontext()
+    try:
+        from opentelemetry import trace
+        return trace.get_tracer("mumbai-local").start_as_current_span(
+            "expiry_job.release_expired_holds",
+            links=_links_for(booking_ids, "hold created by this booking"),
+            attributes={"expired.count": len(booking_ids),
+                        "booking.ids": ",".join(booking_ids[:20])},
+            record_exception=False, set_status_on_exception=False)
+    except Exception:
+        return nullcontext()
+
+
+def record_refund_required(booking_id: str, payment_id, amount_inr, reason: str) -> None:
+    """Paid but the seats were already released: an ERROR span + event tied to the booking."""
+    try:
+        from opentelemetry import trace
+        from opentelemetry.trace import Status, StatusCode
+        attrs = {"booking.id": booking_id, "payment.id": payment_id or "unknown",
+                 "refund.required": True, "refund.amount_inr": float(amount_inr or 0),
+                 "refund.reason": reason}
+        with trace.get_tracer("mumbai-local").start_as_current_span(
+                "REFUND_REQUIRED", links=_links_for([booking_id], "booking whose hold expired mid-payment"),
+                attributes=attrs, record_exception=False, set_status_on_exception=False) as span:
+            span.set_status(Status(StatusCode.ERROR, "paid but seats released; refund required"))
+            span.add_event("REFUND_REQUIRED", attrs)
+        annotate({"refund.required": True, "booking.id": booking_id})
+    except Exception:
+        pass

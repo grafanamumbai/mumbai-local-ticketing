@@ -13,6 +13,7 @@ from . import config
 from .db import engine
 from .errors import AppError
 from .logging_setup import correlation_id_var
+from . import telemetry
 
 log = logging.getLogger("payment-service")
 
@@ -27,6 +28,7 @@ def process_payment(
     idempotency_key: str,
 ) -> dict:
     """BR4: replay identical requests; reject key reuse with a different body."""
+    telemetry.annotate({"booking.id": booking_id, "payment.amount_inr": float(amount)})
     if engine is None:
         raise AppError(503, "DATABASE_UNAVAILABLE", "Payment database is not configured")
 

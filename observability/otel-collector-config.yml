@@ -10,6 +10,23 @@ receivers:
 processors:
   batch:
 
+  # PII safety net: whatever a service forgot to mask, e-mail addresses never reach Tempo or Loki.
+  transform/pii:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - 'replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
+          - 'replace_pattern(name, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
+      - context: spanevent
+        statements:
+          - 'replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
+    log_statements:
+      - context: log
+        statements:
+          - 'replace_pattern(body, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
+          - 'replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
+
 exporters:
   otlp/tempo:
     endpoint: tempo:4317
@@ -29,7 +46,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [batch]
+      processors: [transform/pii, batch]
       exporters: [otlp/tempo, debug]
 
     metrics:
@@ -39,5 +56,5 @@ service:
 
     logs:
       receivers: [otlp]
-      processors: [batch]
+      processors: [transform/pii, batch]
       exporters: [otlphttp/loki, debug]
