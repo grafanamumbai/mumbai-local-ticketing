@@ -1,0 +1,243 @@
+# Grafana Unified Alerting rules for Mumbai Local, provisioned from file.
+# Templates use Go templating ({{ $labels.x }}, {{ $values.A.Value }}).
+apiVersion: 1
+groups:
+- orgId: 1
+  name: money-in-limbo
+  folder: Mumbai Local SRE
+  interval: 30s
+  rules:
+  - uid: paid-without-ticket
+    title: Paid without ticket (REFUND_REQUIRED)
+    condition: C
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: sum by (route_corridor) (increase(refund_required_total[5m])) > 0
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+    - refId: B
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: B
+        expr: sum by (route_corridor) (increase(refund_required_inr_total[5m]))
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0
+    noDataState: OK
+    execErrState: Error
+    for: 0s
+    isPaused: false
+    labels:
+      severity: critical
+      team: mumbai-local-sre
+    annotations:
+      summary: '₹ in limbo on the {{ $labels.route_corridor }} line: commuters charged but seats released'
+      description: '{{ $values.A.Value | printf "%.0f" }} REFUND_REQUIRED event(s) in 5m on {{ $labels.route_corridor }}, about ₹{{ $values.B.Value | printf "%.0f" }}. Every one is a commuter who paid and has no ticket. No noise guard on purpose: a single event is real money.
+
+        Traces: http://localhost:3000/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20span.refund.required%20%3D%20true%20%7D%22%2C%22limit%22%3A50%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-30m%22%2C%22to%22%3A%22now%22%7D%7D%7D
+
+        Logs: http://localhost:3000/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22loki%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22loki%22%7D%2C%22expr%22%3A%22%7Bservice_name%3D%5C%22booking-service%5C%22%7D%20%7C%3D%20%5C%22REFUND_REQUIRED%5C%22%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-30m%22%2C%22to%22%3A%22now%22%7D%7D%7D'
+      __dashboardUid__: mumbai-local-business
+      __panelId__: '2'
+      runbook_url: http://localhost:3000/d/mumbai-local-business
+- orgId: 1
+  name: payment-gateway
+  folder: Mumbai Local SRE
+  interval: 30s
+  rules:
+  - uid: gateway-slo-fast-burn
+    title: Payment gateway SLO fast burn (errors + timeouts)
+    condition: C
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: ((sum(rate(gateway_calls_total{outcome!="ok"}[5m])) / sum(rate(gateway_calls_total[5m]))) / 0.01) > 6 and on() ((sum(rate(gateway_calls_total{outcome!="ok"}[1m])) / sum(rate(gateway_calls_total[1m]))) / 0.01) > 6 and on() sum(increase(gateway_calls_total[5m])) >= 20
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0
+    noDataState: OK
+    execErrState: Error
+    for: 1m
+    isPaused: false
+    labels:
+      severity: critical
+      team: mumbai-local-sre
+    annotations:
+      summary: Payment gateway is burning its 99% error budget {{ $values.A.Value | printf "%.1f" }}x too fast
+      description: 'Over 6% of gateway calls failed or timed out on both the 5m and 1m windows (burn {{ $values.A.Value | printf "%.1f" }}x). Guarded: needs at least 20 calls in 5m, so a quiet line cannot page.
+
+        Failed calls: http://localhost:3000/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20resource.service.name%20%3D%20%5C%22payment-service%5C%22%20%26%26%20status%20%3D%20error%20%7D%20%7C%7C%20%7B%20resource.service.name%20%3D%20%5C%22mock-gateway%5C%22%20%26%26%20span.http.status_code%20%3E%3D%20500%20%7D%22%2C%22limit%22%3A50%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-30m%22%2C%22to%22%3A%22now%22%7D%7D%7D
+
+        Logs: http://localhost:3000/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22loki%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22loki%22%7D%2C%22expr%22%3A%22%7Bservice_name%3D~%5C%22payment-service%7Cmock-gateway%5C%22%7D%20%7C~%20%5C%22%28%3Fi%29gateway%7Ccharge%5C%22%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-30m%22%2C%22to%22%3A%22now%22%7D%7D%7D'
+      __dashboardUid__: mumbai-local-services
+      __panelId__: '8'
+      runbook_url: http://localhost:3000/d/mumbai-local-services
+  - uid: gateway-latency-slo
+    title: Payment gateway p95 latency above 2s
+    condition: C
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_server_duration_milliseconds_bucket{service="mock-gateway",http_target="/charge"}[5m]))) > 2000 and on() sum(increase(http_server_duration_milliseconds_count{service="mock-gateway",http_target="/charge"}[5m])) >= 20
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0
+    noDataState: OK
+    execErrState: Error
+    for: 2m
+    isPaused: false
+    labels:
+      severity: warning
+      team: mumbai-local-sre
+    annotations:
+      summary: 'Gateway p95 is {{ $values.A.Value | printf "%.0f" }} ms: holds will expire mid-payment'
+      description: 'Slow approvals turn into REFUND_REQUIRED (paid after the 30s hold) and expired holds. Guarded: at least 20 charges in 5m.
+
+        Slow charges: http://localhost:3000/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20resource.service.name%20%3D%20%5C%22mock-gateway%5C%22%20%26%26%20name%20%3D~%20%5C%22POST%20/charge%5C%22%20%26%26%20duration%20%3E%202s%20%7D%22%2C%22limit%22%3A50%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-30m%22%2C%22to%22%3A%22now%22%7D%7D%7D'
+      __dashboardUid__: mumbai-local-services
+      __panelId__: '7'
+      runbook_url: http://localhost:3000/d/mumbai-local-services
+- orgId: 1
+  name: booking-flow
+  folder: Mumbai Local SRE
+  interval: 1m
+  rules:
+  - uid: hold-expiry-spike
+    title: High seat-hold expiry
+    condition: C
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: (sum(increase(holds_expired_total[10m])) / clamp_min(sum(increase(booking_transitions_total{status="HELD"}[10m])), 1)) > 0.25 and on() sum(increase(booking_transitions_total{status="HELD"}[10m])) >= 10
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0
+    noDataState: OK
+    execErrState: Error
+    for: 2m
+    isPaused: false
+    labels:
+      severity: warning
+      team: mumbai-local-sre
+    annotations:
+      summary: '{{ $values.A.Value | humanizePercentage }} of seat holds expired unpaid in the last 10m'
+      description: 'Commuters are holding seats but not completing payment (slow gateway, failed payments or abandoned taps). Guarded: at least 10 holds created in 10m.
+
+        Expiry-job traces (span-linked to each booking): http://localhost:3000/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20name%20%3D%20%5C%22expiry_job.release_expired_holds%5C%22%20%7D%22%2C%22limit%22%3A50%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-30m%22%2C%22to%22%3A%22now%22%7D%7D%7D
+
+        Logs: http://localhost:3000/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22loki%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22loki%22%7D%2C%22expr%22%3A%22%7Bservice_name%3D%5C%22seat-service%5C%22%7D%20%7C%3D%20%5C%22expiry%20job%20released%5C%22%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-30m%22%2C%22to%22%3A%22now%22%7D%7D%7D'
+      __dashboardUid__: mumbai-local-business
+      __panelId__: '15'
+      runbook_url: http://localhost:3000/d/mumbai-local-business
+  - uid: notification-drops
+    title: Notification drops (booking confirmed, commuter not told)
+    condition: C
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: sum(rate(http_server_duration_milliseconds_count{service="notification-service",http_method="POST",http_status_code=~"5.."}[10m])) / sum(rate(http_server_duration_milliseconds_count{service="notification-service",http_method="POST"}[10m])) > 0.05 and on() sum(increase(http_server_duration_milliseconds_count{service="notification-service",http_method="POST"}[10m])) >= 20
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0
+    noDataState: OK
+    execErrState: Error
+    for: 5m
+    isPaused: false
+    labels:
+      severity: warning
+      team: mumbai-local-sre
+    annotations:
+      summary: '{{ $values.A.Value | humanizePercentage }} of ticket notifications failed in 10m'
+      description: 'Silent failure: the booking API still returns 200 CONFIRMED, but the commuter never receives the ticket message. Guarded: at least 20 notifications in 10m.
+
+        Failed notifications: http://localhost:3000/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20resource.service.name%20%3D%20%5C%22notification-service%5C%22%20%26%26%20span.http.status_code%20%3E%3D%20500%20%7D%22%2C%22limit%22%3A50%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-30m%22%2C%22to%22%3A%22now%22%7D%7D%7D
+
+        Logs: http://localhost:3000/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22loki%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22loki%22%7D%2C%22expr%22%3A%22%7Bservice_name%3D%5C%22booking-service%5C%22%7D%20%7C%3D%20%5C%22notification%5C%22%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-30m%22%2C%22to%22%3A%22now%22%7D%7D%7D'
+      __dashboardUid__: mumbai-local-services
+      __panelId__: '14'
+      runbook_url: http://localhost:3000/d/mumbai-local-services
