@@ -53,7 +53,7 @@ groups:
       team: mumbai-local-sre
     annotations:
       summary: '₹ in limbo on the {{ $labels.route_corridor }} line: commuters charged but seats released'
-      description: '{{ $values.A.Value | printf "%.0f" }} REFUND_REQUIRED event(s) in 5m on {{ $labels.route_corridor }}, about ₹{{ $values.B.Value | printf "%.0f" }}. Every one is a commuter who paid and has no ticket. No noise guard on purpose: a single event is real money.
+      description: '{{ if $values.A.Value }}{{ $values.A.Value | printf "%.0f" }}{{ else }}n/a{{ end }} REFUND_REQUIRED event(s) in 5m on {{ $labels.route_corridor }}, about ₹{{ if $values.B.Value }}{{ $values.B.Value | printf "%.0f" }}{{ else }}n/a{{ end }}. Every one is a commuter who paid and has no ticket. No noise guard on purpose: a single event is real money.
 
         Traces: http://localhost:3000/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20span.refund.required%20%3D%20true%20%7D%22%2C%22limit%22%3A50%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-30m%22%2C%22to%22%3A%22now%22%7D%7D%7D
 
@@ -100,8 +100,8 @@ groups:
       severity: critical
       team: mumbai-local-sre
     annotations:
-      summary: Payment gateway is burning its 99% error budget {{ $values.A.Value | printf "%.1f" }}x too fast
-      description: 'Over 6% of gateway calls failed or timed out on both the 5m and 1m windows (burn {{ $values.A.Value | printf "%.1f" }}x). Guarded: needs at least 20 calls in 5m, so a quiet line cannot page.
+      summary: Payment gateway is burning its 99% error budget {{ if $values.A.Value }}{{ $values.A.Value | printf "%.1f" }}{{ else }}n/a{{ end }}x too fast
+      description: 'Over 6% of gateway calls failed or timed out on both the 5m and 1m windows (burn {{ if $values.A.Value }}{{ $values.A.Value | printf "%.1f" }}{{ else }}n/a{{ end }}x). Guarded: needs at least 20 calls in 5m, so a quiet line cannot page.
 
         Failed calls: http://localhost:3000/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20resource.service.name%20%3D%20%5C%22payment-service%5C%22%20%26%26%20status%20%3D%20error%20%7D%20%7C%7C%20%7B%20resource.service.name%20%3D%20%5C%22mock-gateway%5C%22%20%26%26%20span.http.status_code%20%3E%3D%20500%20%7D%22%2C%22limit%22%3A50%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-30m%22%2C%22to%22%3A%22now%22%7D%7D%7D
 
@@ -143,7 +143,7 @@ groups:
       severity: warning
       team: mumbai-local-sre
     annotations:
-      summary: 'Gateway p95 is {{ $values.A.Value | printf "%.0f" }} ms: holds will expire mid-payment'
+      summary: 'Gateway p95 is {{ if $values.A.Value }}{{ $values.A.Value | printf "%.0f" }}{{ else }}n/a{{ end }} ms: holds will expire mid-payment'
       description: 'Slow approvals turn into REFUND_REQUIRED (paid after the 30s hold) and expired holds. Guarded: at least 20 charges in 5m.
 
         Slow charges: http://localhost:3000/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20resource.service.name%20%3D%20%5C%22mock-gateway%5C%22%20%26%26%20name%20%3D~%20%5C%22POST%20/charge%5C%22%20%26%26%20duration%20%3E%202s%20%7D%22%2C%22limit%22%3A50%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-30m%22%2C%22to%22%3A%22now%22%7D%7D%7D'
@@ -189,7 +189,7 @@ groups:
       severity: warning
       team: mumbai-local-sre
     annotations:
-      summary: '{{ $values.A.Value | humanizePercentage }} of seat holds expired unpaid in the last 10m'
+      summary: '{{ if $values.A.Value }}{{ $values.A.Value | humanizePercentage }}{{ else }}n/a{{ end }} of seat holds expired unpaid in the last 10m'
       description: 'Commuters are holding seats but not completing payment (slow gateway, failed payments or abandoned taps). Guarded: at least 10 holds created in 10m.
 
         Expiry-job traces (span-linked to each booking): http://localhost:3000/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20name%20%3D%20%5C%22expiry_job.release_expired_holds%5C%22%20%7D%22%2C%22limit%22%3A50%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-30m%22%2C%22to%22%3A%22now%22%7D%7D%7D
@@ -232,7 +232,7 @@ groups:
       severity: warning
       team: mumbai-local-sre
     annotations:
-      summary: '{{ $values.A.Value | humanizePercentage }} of ticket notifications failed in 10m'
+      summary: '{{ if $values.A.Value }}{{ $values.A.Value | humanizePercentage }}{{ else }}n/a{{ end }} of ticket notifications failed in 10m'
       description: 'Silent failure: the booking API still returns 200 CONFIRMED, but the commuter never receives the ticket message. Threshold 20% sits above the starter''s built-in NOTIFICATION_FAILURE_RATE=0.10, so normal load stays quiet. Guarded: at least 20 notifications in 10m.
 
         Failed notifications: http://localhost:3000/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20resource.service.name%20%3D%20%5C%22notification-service%5C%22%20%26%26%20span.http.status_code%20%3E%3D%20500%20%7D%22%2C%22limit%22%3A50%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-30m%22%2C%22to%22%3A%22now%22%7D%7D%7D

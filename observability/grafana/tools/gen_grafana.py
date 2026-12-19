@@ -333,12 +333,18 @@ def rule(uid, title, expr, summary, description, severity, dash, panel, for_="0s
                             "__panelId__": str(panel), "runbook_url": GRAFANA + f"/d/{dash}"}}
 
 
-V = '{{ $values.A.Value | printf "%.0f" }}'
+def val(ref="A", fmt=None):
+    """Template for a query value that says n/a instead of failing when the query returned nothing."""
+    pipe = "humanizePercentage" if fmt is None else 'printf "' + fmt + '"'
+    return "{{ if $values." + ref + ".Value }}{{ $values." + ref + ".Value | " + pipe + " }}{{ else }}n/a{{ end }}"
+
+
+V = val("A", "%.0f")
 rules_money = [rule(
     "paid-without-ticket", "Paid without ticket (REFUND_REQUIRED)",
     'sum by (route_corridor) (increase(refund_required_total[5m])) > 0',
     "₹ in limbo on the {{ $labels.route_corridor }} line: commuters charged but seats released",
-    V + ' REFUND_REQUIRED event(s) in 5m on {{ $labels.route_corridor }}, about ₹{{ $values.B.Value | printf "%.0f" }}. '
+    V + ' REFUND_REQUIRED event(s) in 5m on {{ $labels.route_corridor }}, about ₹' + val("B", "%.0f") + '. '
     "Every one is a commuter who paid and has no ticket. No noise guard on purpose: a single event is real money.\n"
     f"Traces: {TEMPO_REFUNDS}\nLogs: {LOKI_REFUNDS}",
     "critical", "mumbai-local-business", REFUND_PANEL,
@@ -348,8 +354,8 @@ rules_gateway = [
     rule("gateway-slo-fast-burn", "Payment gateway SLO fast burn (errors + timeouts)",
          (BURN % ("5m", "5m")) + " > 6 and on() " + (BURN % ("1m", "1m")) + " > 6"
          " and on() sum(increase(gateway_calls_total[5m])) >= 20",
-         'Payment gateway is burning its 99% error budget {{ $values.A.Value | printf "%.1f" }}x too fast',
-         'Over 6% of gateway calls failed or timed out on both the 5m and 1m windows (burn {{ $values.A.Value | printf "%.1f" }}x). '
+         'Payment gateway is burning its 99% error budget ' + val("A", "%.1f") + 'x too fast',
+         'Over 6% of gateway calls failed or timed out on both the 5m and 1m windows (burn ' + val("A", "%.1f") + 'x). '
          "Guarded: needs at least 20 calls in 5m, so a quiet line cannot page.\n"
          f"Failed calls: {TEMPO_GATEWAY_ERRORS}\nLogs: {LOKI_GATEWAY}",
          "critical", "mumbai-local-services", BURN_PANEL, for_="1m"),
@@ -366,7 +372,7 @@ rules_flow = [
     rule("hold-expiry-spike", "High seat-hold expiry",
          '(sum(increase(holds_expired_total[10m])) / clamp_min(sum(increase(booking_transitions_total{status="HELD"}[10m])), 1)) > 0.25'
          ' and on() sum(increase(booking_transitions_total{status="HELD"}[10m])) >= 10',
-         "{{ $values.A.Value | humanizePercentage }} of seat holds expired unpaid in the last 10m",
+         val() + " of seat holds expired unpaid in the last 10m",
          "Commuters are holding seats but not completing payment (slow gateway, failed payments or abandoned taps). "
          "Guarded: at least 10 holds created in 10m.\n"
          f"Expiry-job traces (span-linked to each booking): {TEMPO_EXPIRY}\nLogs: {LOKI_EXPIRY}",
@@ -375,7 +381,7 @@ rules_flow = [
          f'sum(rate(http_server_duration_milliseconds_count{{{NOTIF},http_status_code=~"5.."}}[10m]))'
          f' / sum(rate(http_server_duration_milliseconds_count{{{NOTIF}}}[10m])) > 0.20'
          f' and on() sum(increase(http_server_duration_milliseconds_count{{{NOTIF}}}[10m])) >= 20',
-         "{{ $values.A.Value | humanizePercentage }} of ticket notifications failed in 10m",
+         val() + " of ticket notifications failed in 10m",
          "Silent failure: the booking API still returns 200 CONFIRMED, but the commuter never receives the ticket message. "
          "Threshold 20% sits above the starter's built-in NOTIFICATION_FAILURE_RATE=0.10, so normal load stays quiet. "
          "Guarded: at least 20 notifications in 10m.\n"
