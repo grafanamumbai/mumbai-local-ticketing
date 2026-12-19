@@ -8,7 +8,7 @@ This repository is a working **Mumbai Local ticketing and payment system** (5 Fa
 **Read [`PROBLEM_STATEMENT.md`](PROBLEM_STATEMENT.md) first.** It describes the task, the mandatory deliverables and the judging criteria.
 This README only explains how to run the stack.
 
-The services export OpenTelemetry signals. Grafana provisions two dashboards, five alert rules and two Scenes apps: the Monsoon Signals operations console and the [Mumbai Local Management](http://localhost:3000/a/monsoon-management-app/overview) view (revenue, estimated losses and a make-or-buy model for payment-gateway downtime; every assumption is listed and editable on the page).
+The services export OpenTelemetry signals. Grafana provisions two dashboards, five alert rules and two Scenes apps: the Monsoon Signals operations console and the [Mumbai Local Management](https://snippet-heading-gallon.ngrok-free.dev/a/monsoon-management-app/overview) view (revenue, estimated losses and a make-or-buy model for payment-gateway downtime; every assumption is listed and editable on the page).
 Keep the `/api/v1/*` contracts ([`docs/shared-contracts.md`](docs/shared-contracts.md)) and the business rules BR1-BR4
 ([`docs/business-rules.md`](docs/business-rules.md)) working while you build on top.
 
@@ -18,7 +18,7 @@ Keep the `/api/v1/*` contracts ([`docs/shared-contracts.md`](docs/shared-contrac
 
 From this checkout, start the stack with `docker compose up -d --build`. The Grafana image builds and installs the plugin, and Compose starts the internal scenario runner. The first build needs access to npm and the configured container registries.
 
-Open [Mumbai Local operations](http://localhost:3000/a/monsoon-commuter-app/overview). For a remote deployment, use its Grafana hostname and the same path. The existing Compose configuration grants anonymous Admin access for the local hackathon demo. Anyone who can reach this configuration can run scenarios.
+Open [Mumbai Local operations](https://snippet-heading-gallon.ngrok-free.dev/a/monsoon-commuter-app/overview). For a remote deployment, use its Grafana hostname and the same path. The existing Compose configuration grants anonymous Admin access for the local hackathon demo. Anyone who can reach this configuration can run scenarios.
 
 1. Open **Overview**. Allow about a minute after startup for baseline samples. The three headline panels use rolling five-minute windows. A missing sample is shown separately from zero.
 2. In **Simulation**, choose **Paid without a ticket**, select a line and run it. The runner holds one available seat, releases that same hold through Seat, then pays through Booking. An approved charge followed by a rejected seat confirmation triggers the application's real refund-required path. The receipt shows the actual fare and booking ID. Successful normal and double-tap runs consume one demo seat each.
@@ -59,7 +59,7 @@ docker compose up --build -d
 docker compose ps               # wait until the services are healthy (a few minutes the first time)
 ```
 
-Open the **commuter storefront** at http://localhost:8080 to pick a corridor, hold slots, pay/retry, and inspect notification records and `X-Correlation-Id` headers. Open **Grafana** at http://localhost:3000 (it starts with Prometheus, Tempo and Loki datasources and nothing else).
+Open the **commuter storefront** at http://localhost:8080 to pick a corridor, hold slots, pay/retry, and inspect notification records and `X-Correlation-Id` headers. Open **Grafana** at https://snippet-heading-gallon.ngrok-free.dev (shared demo link; locally it is http://localhost:3000). It is provisioned with the Prometheus, Tempo and Loki datasources, the dashboards, alert rules and both apps.
 
 Try one booking (Mac/Linux/Git Bash), or use the API docs pages above:
 ```
