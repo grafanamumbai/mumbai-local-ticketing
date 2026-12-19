@@ -1,0 +1,2 @@
+# start.sh runs inside the Linux Grafana image: keep LF even on Windows checkouts
+*.sh text eol=lf

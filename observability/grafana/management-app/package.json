@@ -1,0 +1,20 @@
+{
+  "name": "monsoon-management-app",
+  "version": "1.0.5",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@grafana/e2e-selectors": "11.4.0",
+    "@grafana/scenes": "5.28.1",
+    "@grafana/schema": "11.4.0",
+    "lodash": "4.17.21",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "vite": "5.4.21"
+  }
+}

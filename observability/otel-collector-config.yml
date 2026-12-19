@@ -10,6 +10,94 @@ receivers:
 processors:
   batch:
 
+  # Noise: liveness probes hit /health constantly and say nothing about commuters.
+  filter/drop_health:
+    error_mode: ignore
+    traces:
+      span:
+        - 'attributes["http.target"] == "/health"'
+        - 'IsMatch(name, ".*/health.*")'
+    logs:
+      log_record:
+        - 'IsMatch(body, ".*GET /health.*")'
+
+  # Keep what matters, sample the rest. A trace is kept (100%) if ANY policy matches.
+  # Booking-creation traces are kept because span links from expiry_job and REFUND_REQUIRED
+  # point at them; sampling them out would leave dead links.
+  tail_sampling:
+    decision_wait: 12s
+    num_traces: 5000
+    expected_new_traces_per_sec: 50
+    policies:
+      - name: keep-errors
+        type: status_code
+        status_code: {status_codes: [ERROR]}
+      - name: keep-slow
+        type: latency
+        latency: {threshold_ms: 1000}
+      - name: keep-http-4xx-5xx
+        type: numeric_attribute
+        numeric_attribute: {key: http.status_code, min_value: 400, max_value: 599}
+      - name: keep-refund-required
+        type: boolean_attribute
+        boolean_attribute: {key: refund.required, value: true}
+      - name: keep-expiry-releases
+        type: numeric_attribute
+        numeric_attribute: {key: expired.count, min_value: 1, max_value: 100000}
+      - name: keep-booking-create
+        type: and
+        and:
+          and_sub_policy:
+            - name: is-post
+              type: string_attribute
+              string_attribute: {key: http.method, values: [POST]}
+            - name: is-create
+              type: string_attribute
+              string_attribute: {key: http.target, values: ['^/api/v1/bookings$'], enabled_regex_matching: true}
+      - name: sample-routine
+        type: probabilistic
+        probabilistic: {sampling_percentage: 20}
+
+  # PII safety net: whatever a service forgot to mask, e-mail addresses never reach Tempo or Loki.
+  # Cost: nobody alerts on payload sizes, and these histograms are ~1000 series.
+  filter/drop_size_metrics:
+    error_mode: ignore
+    metrics:
+      metric:
+        - 'name == "http.server.request.size" or name == "http.server.response.size"'
+
+  # Cardinality hygiene for every metric: one stable `service` label, drop labels that are
+  # unbounded (Host header, container IP) or per-booking, and fold unmatched URLs into "other".
+  transform/metrics:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          - 'set(attributes["service"], resource.attributes["service.name"]) where attributes["service"] == nil'
+          - 'delete_key(attributes, "http.host")'
+          - 'delete_key(attributes, "http.server_name")'
+          - 'delete_key(attributes, "net.host.port")'
+          - 'delete_key(attributes, "http.flavor")'
+          - 'delete_key(attributes, "http.scheme")'
+          - 'set(attributes["http.target"], "other") where attributes["http.status_code"] == 404'
+          - 'delete_matching_keys(attributes, "(?i)^(booking[._]?id|seat[._]?no|customer[._]?email|idem[._]?key)$")'
+
+  transform/pii:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - 'replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
+          - 'replace_pattern(name, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
+      - context: spanevent
+        statements:
+          - 'replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
+    log_statements:
+      - context: log
+        statements:
+          - 'replace_pattern(body, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
+          - 'replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
+
 exporters:
   otlp/tempo:
     endpoint: tempo:4317
@@ -21,23 +109,34 @@ exporters:
 
   prometheus:
     endpoint: 0.0.0.0:8889
+    enable_open_metrics: true   # needed so exemplars (trace_id) reach Prometheus
 
   debug:
     verbosity: basic
 
 service:
+  # Expose the Collector's own counters so Prometheus can scrape them (default is localhost-only).
+  telemetry:
+    metrics:
+      level: normal
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [batch]
+      processors: [filter/drop_health, transform/pii, tail_sampling, batch]
       exporters: [otlp/tempo, debug]
 
     metrics:
       receivers: [otlp]
-      processors: [batch]
+      processors: [filter/drop_size_metrics, transform/metrics, batch]
       exporters: [prometheus, debug]
 
     logs:
       receivers: [otlp]
-      processors: [batch]
+      processors: [filter/drop_health, transform/pii, batch]
       exporters: [otlphttp/loki, debug]

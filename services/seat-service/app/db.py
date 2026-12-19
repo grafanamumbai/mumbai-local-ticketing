@@ -139,3 +139,12 @@ def expire_holds(now: datetime) -> int:
             .values(status=AVAILABLE, booking_id=None, hold_expires_at=None))
     with engine.begin() as conn:
         return conn.execute(stmt).rowcount
+
+
+def expiring_booking_ids(now: datetime) -> list[str]:
+    """Booking ids whose hold has passed (read-only; used to label the expiry job's trace)."""
+    stmt = (select(seats.c.booking_id)
+            .where(seats.c.status == HELD, seats.c.hold_expires_at < now)
+            .distinct())
+    with engine.connect() as conn:
+        return [r[0] for r in conn.execute(stmt) if r[0]]

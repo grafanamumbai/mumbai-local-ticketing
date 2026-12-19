@@ -3,16 +3,30 @@
 ## Mumbai Local Tracker: end-to-end observability for ticketing and payments
 
 This repository is a working **Mumbai Local ticketing and payment system** (5 FastAPI microservices and MySQL) next to an
-**empty Grafana LGTM stack** (Grafana, Loki, Tempo, Prometheus and an OpenTelemetry Collector).
+**Grafana observability stack** (Grafana, Loki, Tempo, Prometheus and an OpenTelemetry Collector).
 
 **Read [`PROBLEM_STATEMENT.md`](PROBLEM_STATEMENT.md) first.** It describes the task, the mandatory deliverables and the judging criteria.
 This README only explains how to run the stack.
 
-The services are intentionally **not instrumented**: there is no OpenTelemetry tracing, no `/metrics` endpoint, no dashboards and no alert rules.
+The services export OpenTelemetry signals. Grafana provisions two dashboards, five alert rules and two Scenes apps: the Monsoon Signals operations console and the [Mumbai Local Management](http://localhost:3000/a/monsoon-management-app/overview) view (revenue, estimated losses and a make-or-buy model for payment-gateway downtime; every assumption is listed and editable on the page).
 Keep the `/api/v1/*` contracts ([`docs/shared-contracts.md`](docs/shared-contracts.md)) and the business rules BR1-BR4
 ([`docs/business-rules.md`](docs/business-rules.md)) working while you build on top.
 
 ---
+
+## Mumbai Local operations console
+
+From this checkout, start the stack with `docker compose up -d --build`. The Grafana image builds and installs the plugin, and Compose starts the internal scenario runner. The first build needs access to npm and the configured container registries.
+
+Open [Mumbai Local operations](http://localhost:3000/a/monsoon-commuter-app/overview). For a remote deployment, use its Grafana hostname and the same path. The existing Compose configuration grants anonymous Admin access for the local hackathon demo. Anyone who can reach this configuration can run scenarios.
+
+1. Open **Overview**. Allow about a minute after startup for baseline samples. The three headline panels use rolling five-minute windows. A missing sample is shown separately from zero.
+2. In **Simulation**, choose **Paid without a ticket**, select a line and run it. The runner holds one available seat, releases that same hold through Seat, then pays through Booking. An approved charge followed by a rejected seat confirmation triggers the application's real refund-required path. The receipt shows the actual fare and booking ID. Successful normal and double-tap runs consume one demo seat each.
+3. Open the booking's **Tempo** trace and **Loki** logs from the receipt. Allow time for export and the collector’s 12-second tail-sampling decision. Routine successful traces may be sampled out.
+4. Open **Alerts** to see the state Grafana evaluated. Prometheus scrapes every 15 seconds and the refund rule evaluates every 30 seconds. The other rules have volume and duration guards.
+5. Open **Story diagram** and select **Refund required** to show the service path and its most recent verified run. Run **Double tap** to demonstrate a replay with the same payment ID.
+
+The runner keeps the last 15 runs in memory and serializes experiments. Restarting it clears the receipts. Grafana's linked telemetry follows the stack's retention settings. If the app fails to load, check `docker compose logs --tail=100 grafana scenario-runner`.
 
 ## Services and ports
 

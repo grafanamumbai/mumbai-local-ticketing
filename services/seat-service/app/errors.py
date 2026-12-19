@@ -1,6 +1,7 @@
 """One error format for every service: {"code", "message", "correlationId"}."""
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from . import telemetry
 from .logging_setup import correlation_id_var
 
 
@@ -18,6 +19,8 @@ def error_body(code: str, message: str) -> dict:
 
 
 async def app_error_handler(request: Request, exc: AppError):
+    telemetry.count("app_errors", {"status": exc.status_code, "error_code": exc.code},
+                    description="Business errors returned to callers, by status and error code")
     return JSONResponse(status_code=exc.status_code, content=error_body(exc.code, exc.message))
 
 

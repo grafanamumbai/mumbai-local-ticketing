@@ -13,6 +13,7 @@ from . import config
 from .db import engine
 from .errors import AppError
 from .logging_setup import correlation_id_var
+from . import telemetry
 
 log = logging.getLogger("payment-service")
 
@@ -27,6 +28,7 @@ def process_payment(
     idempotency_key: str,
 ) -> dict:
     """BR4: replay identical requests; reject key reuse with a different body."""
+    telemetry.annotate({"booking.id": booking_id, "payment.amount_inr": float(amount)})
     if engine is None:
         raise AppError(503, "DATABASE_UNAVAILABLE", "Payment database is not configured")
 
@@ -90,6 +92,7 @@ def process_payment(
                 saved_body.get("message", "Payment failed"),
             )
 
+        telemetry.count("idempotent_replays")
         log.info("Idempotent payment replay for booking %s", booking_id)
         return saved_body
 
@@ -133,7 +136,9 @@ def process_payment(
         )
         response.raise_for_status()
         gateway_body = response.json()
+        telemetry.count("gateway_calls", {"outcome": "ok"})
     except (httpx.HTTPError, ValueError) as exc:
+        telemetry.count("gateway_calls", {"outcome": "timeout" if isinstance(exc, httpx.TimeoutException) else "error"})
         log.warning("Payment gateway unavailable: %s", type(exc).__name__)
         body = {
             "code": "PAYMENT_GATEWAY_UNAVAILABLE",

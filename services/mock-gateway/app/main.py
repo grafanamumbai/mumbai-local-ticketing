@@ -4,12 +4,27 @@
 import asyncio
 import os
 import random
+import uuid
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from .logging_setup import correlation_id_var, setup_logging
+
+log = setup_logging("mock-gateway")
+
 app = FastAPI(title="Mock Payment Gateway", version="1.1.0")
+
+
+@app.middleware("http")
+async def correlation_middleware(request: Request, call_next):
+    # logging only: the gateway's responses are unchanged
+    correlation_id_var.set(request.headers.get("X-Correlation-Id") or str(uuid.uuid4()))
+    log.info("request %s %s", request.method, request.url.path)
+    response = await call_next(request)
+    log.info("response %s", response.status_code)
+    return response
 
 state = {"mode": "ok"}
 
@@ -57,6 +72,8 @@ def health():
 @app.post("/charge")
 async def charge(body: Charge):
     mode = state["mode"]
+    log.info("charge requested in mode %s", mode,
+             extra={"bookingId": body.bookingId, "gatewayMode": mode, "amountInr": body.amount})
 
     # Existing failure modes
     if mode == "down":

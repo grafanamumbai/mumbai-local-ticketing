@@ -10,7 +10,7 @@ Only after that do we read the seats, to explain the refusal (404 vs 409, which 
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from . import config, db
+from . import config, db, telemetry
 from .errors import AppError
 
 
@@ -52,6 +52,7 @@ def list_seats(event_id: int) -> list[dict]:
 
 # BR1: a seat belongs to one booking at a time (all requested seats are held, or none)
 def hold_seats(booking_id: str, event_id: int, seat_nos: list[str]) -> dict:
+    telemetry.annotate({"booking.id": booking_id, "seat.event_id": event_id, "seat.count": len(seat_nos)})
     expires_at = _now() + timedelta(seconds=config.HOLD_SECONDS)
     if not db.hold_seats(event_id, seat_nos, booking_id, expires_at):
         found = _require_seats(event_id, seat_nos)
@@ -61,23 +62,27 @@ def hold_seats(booking_id: str, event_id: int, seat_nos: list[str]) -> dict:
                 ([f"{_seats_phrase(sold)} already sold"] if sold else [])
         detail = "; ".join(parts) or "A seat was taken by another booking"
         raise AppError(409, "SEAT_UNAVAILABLE", detail)
+    telemetry.remember(booking_id)   # the expiry job links back to this trace if the hold lapses
     return _result(booking_id, event_id, seat_nos, db.HELD, holdExpiresAt=_iso(expires_at))
 
 
 # BR2: a seat is sold only while this booking's hold is still valid; a retry of a sale is a no-op
 def confirm_seats(booking_id: str, event_id: int, seat_nos: list[str]) -> dict:
+    telemetry.annotate({"booking.id": booking_id, "seat.event_id": event_id, "seat.count": len(seat_nos)})
     if not db.confirm_seats(event_id, seat_nos, booking_id, _now()):
         found = _require_seats(event_id, seat_nos)
         lost = [s for s in seat_nos
                 if not (found[s]["bookingId"] == booking_id and found[s]["status"] in (db.HELD, db.SOLD))]
         detail = (f"{_seats_phrase(lost)} no longer held by this booking" if lost
                   else "The hold has expired")
+        telemetry.add_event("hold.expired_before_confirm", {"booking.id": booking_id, "detail": detail})
         raise AppError(409, "HOLD_EXPIRED", detail)
     return _result(booking_id, event_id, seat_nos, db.SOLD)
 
 
 # BR2: a paid (SOLD) seat is never released; releasing twice is a no-op
 def release_seats(booking_id: str, event_id: int, seat_nos: list[str]) -> dict:
+    telemetry.annotate({"booking.id": booking_id, "seat.event_id": event_id, "seat.count": len(seat_nos)})
     _require_seats(event_id, seat_nos)  # seats are never deleted, so this check cannot go stale
     released = db.release_seats(event_id, seat_nos, booking_id)
     return _result(booking_id, event_id, seat_nos, db.AVAILABLE, releasedCount=released)
@@ -85,4 +90,14 @@ def release_seats(booking_id: str, event_id: int, seat_nos: list[str]) -> dict:
 
 # BR2: a hold expires after HOLD_SECONDS; a paid (SOLD) seat is never released
 def expire_holds() -> dict:
-    return {"expiredCount": db.expire_holds(_now())}
+    now = _now()
+    try:
+        due = db.expiring_booking_ids(now)   # telemetry only: which bookings are about to lose a hold
+    except Exception:
+        due = []
+    with telemetry.expiry_span(due):
+        expired = db.expire_holds(now)
+    if expired:
+        telemetry.count("holds_expired", value=expired,
+                        description="Seat holds released because the hold time ran out")
+    return {"expiredCount": expired}

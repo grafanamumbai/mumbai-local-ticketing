@@ -1,0 +1,29 @@
+# Notification policy for the Mumbai Local alerts (Grafana only, no external delivery).
+# Alerts are seen in Grafana > Alerting. The receiver is Grafana's built-in default contact
+# point; to start delivering, point `receiver` at a real contact point (Slack, email, ...).
+apiVersion: 1
+
+policies:
+  - orgId: 1
+    receiver: grafana-default-email
+    group_by: ["grafana_folder", "alertname"]
+    routes:
+      - receiver: grafana-default-email
+        object_matchers:
+          - ["team", "=", "mumbai-local-sre"]
+        # one notification per alert per corridor, so a western-line outage is not
+        # buried under a central-line one
+        group_by: ["alertname", "route_corridor"]
+        routes:
+          # money in limbo and SLO burn: page fast, remind hourly
+          - object_matchers:
+              - ["severity", "=", "critical"]
+            group_wait: 10s
+            group_interval: 1m
+            repeat_interval: 1h
+          # latency, hold expiry, notification drops: batch, remind every 4h
+          - object_matchers:
+              - ["severity", "=", "warning"]
+            group_wait: 1m
+            group_interval: 5m
+            repeat_interval: 4h
