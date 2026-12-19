@@ -32,4 +32,5 @@ def setup_logging(service_name: str) -> logging.Logger:
     logger.handlers = [handler]
     logger.setLevel(logging.INFO)
     logger.propagate = False
+    telemetry.attach_logs(logger)   # also ship to Loki over OTLP
     return logger

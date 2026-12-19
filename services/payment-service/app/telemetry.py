@@ -15,10 +15,11 @@ from contextlib import nullcontext
 
 log = logging.getLogger("telemetry")
 _SERVICE = "unknown"
+_LOG_PROVIDER = None
 
 
 def setup(service_name: str) -> None:
-    global _SERVICE
+    global _SERVICE, _LOG_PROVIDER
     _SERVICE = service_name
     endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
     if not endpoint:
@@ -45,10 +46,19 @@ def setup(service_name: str) -> None:
         reader = PeriodicExportingMetricReader(OTLPMetricExporter(), export_interval_millis=10_000)
         metrics.set_meter_provider(MeterProvider(resource=resource, metric_readers=[reader]))
 
+        from opentelemetry._logs import set_logger_provider
+        from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+        from opentelemetry.sdk._logs import LoggerProvider
+        from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+        _LOG_PROVIDER = LoggerProvider(resource=resource)
+        _LOG_PROVIDER.add_log_record_processor(BatchLogRecordProcessor(OTLPLogExporter()))
+        set_logger_provider(_LOG_PROVIDER)
+
         from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
         from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
         FastAPIInstrumentor().instrument()      # patches FastAPI, so apps created later are traced
         HTTPXClientInstrumentor().instrument()  # injects `traceparent` on outgoing calls
+        _make_otel_middleware_outermost()
         try:  # the mock gateway has no database
             from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
             SQLAlchemyInstrumentor().instrument()
@@ -57,6 +67,31 @@ def setup(service_name: str) -> None:
         log.info("OpenTelemetry enabled for %s -> %s", service_name, endpoint)
     except Exception:  # telemetry must never stop the service from starting
         log.exception("OpenTelemetry setup failed; continuing without it")
+
+
+def _make_otel_middleware_outermost() -> None:
+    """The FastAPI instrumentor registers its middleware when the app is created, i.e. BEFORE the
+    service's own @app.middleware handlers, which therefore end up outside the server span. Their
+    request/response log lines then carry no trace_id. Move the OpenTelemetry middleware to the
+    front of the stack when it is built, so every log line in a request is inside the span."""
+    try:
+        import fastapi
+        original = fastapi.FastAPI.build_middleware_stack
+
+        def build_middleware_stack(self):
+            try:
+                stack = self.user_middleware
+                for i, entry in enumerate(stack):
+                    if getattr(entry.cls, "__name__", "") == "OpenTelemetryMiddleware":
+                        stack.insert(0, stack.pop(i))
+                        break
+            except Exception:
+                pass
+            return original(self)
+
+        fastapi.FastAPI.build_middleware_stack = build_middleware_stack
+    except Exception:
+        log.exception("could not reorder middleware; request log lines may lack trace_id")
 
 
 # --------------------------------------------------------------------------- PII masking
@@ -237,5 +272,33 @@ def gauge(name: str, read, description: str = "") -> None:
 
             _INSTRUMENTS[name] = metrics.get_meter("mumbai-local").create_observable_gauge(
                 name, callbacks=[_callback], description=description)
+    except Exception:
+        pass
+
+
+# ------------------------------------------------------------------------- logs -> Loki
+class _DropHealthLogs(logging.Filter):
+    """Keep liveness-probe chatter out of Loki (the console log is unchanged)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            from opentelemetry import trace
+            attrs = getattr(trace.get_current_span(), "attributes", None) or {}
+            return attrs.get("http.target") != "/health" and attrs.get("http.route") != "/health"
+        except Exception:
+            return True
+
+
+def attach_logs(logger: logging.Logger) -> None:
+    """Also ship this logger's records over OTLP. Each record carries trace_id/span_id from the
+    active span, plus its extras (correlationId, bookingId, ...). Add it AFTER the console
+    handler so the correlation filter has already stamped correlationId on the record."""
+    if _LOG_PROVIDER is None:
+        return
+    try:
+        from opentelemetry.sdk._logs import LoggingHandler
+        handler = LoggingHandler(level=logging.INFO, logger_provider=_LOG_PROVIDER)
+        handler.addFilter(_DropHealthLogs())
+        logger.addHandler(handler)
     except Exception:
         pass
