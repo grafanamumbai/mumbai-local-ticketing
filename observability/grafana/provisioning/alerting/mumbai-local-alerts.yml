@@ -209,7 +209,7 @@ groups:
       datasourceUid: prometheus
       model:
         refId: A
-        expr: sum(rate(http_server_duration_milliseconds_count{service="notification-service",http_method="POST",http_status_code=~"5.."}[10m])) / sum(rate(http_server_duration_milliseconds_count{service="notification-service",http_method="POST"}[10m])) > 0.05 and on() sum(increase(http_server_duration_milliseconds_count{service="notification-service",http_method="POST"}[10m])) >= 20
+        expr: sum(rate(http_server_duration_milliseconds_count{service="notification-service",http_method="POST",http_status_code=~"5.."}[10m])) / sum(rate(http_server_duration_milliseconds_count{service="notification-service",http_method="POST"}[10m])) > 0.20 and on() sum(increase(http_server_duration_milliseconds_count{service="notification-service",http_method="POST"}[10m])) >= 20
         instant: true
         intervalMs: 1000
         maxDataPoints: 43200
@@ -233,7 +233,7 @@ groups:
       team: mumbai-local-sre
     annotations:
       summary: '{{ $values.A.Value | humanizePercentage }} of ticket notifications failed in 10m'
-      description: 'Silent failure: the booking API still returns 200 CONFIRMED, but the commuter never receives the ticket message. Guarded: at least 20 notifications in 10m.
+      description: 'Silent failure: the booking API still returns 200 CONFIRMED, but the commuter never receives the ticket message. Threshold 20% sits above the starter''s built-in NOTIFICATION_FAILURE_RATE=0.10, so normal load stays quiet. Guarded: at least 20 notifications in 10m.
 
         Failed notifications: http://localhost:3000/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22%7B%20resource.service.name%20%3D%20%5C%22notification-service%5C%22%20%26%26%20span.http.status_code%20%3E%3D%20500%20%7D%22%2C%22limit%22%3A50%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-30m%22%2C%22to%22%3A%22now%22%7D%7D%7D
 

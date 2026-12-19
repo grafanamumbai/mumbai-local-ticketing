@@ -275,7 +275,7 @@ NOTIF = 'service="notification-service",http_method="POST"'
 notify_panel = ts("Notification drops — booking still returns 200 (silent failure)", [
     prom(f'sum(rate(http_server_duration_milliseconds_count{{{NOTIF},http_status_code=~"5.."}}[1m])) / '
          f'sum(rate(http_server_duration_milliseconds_count{{{NOTIF}}}[1m]))', "notifications failed", ref="A")],
-    0, y, unit="percentunit", th=thresholds((None, "green"), (0.05, "red")), links=notify_links,
+    0, y, unit="percentunit", th=thresholds((None, "green"), (0.20, "red")), links=notify_links,
     desc="Best-effort notifications: when they fail, the booking still says CONFIRMED but the commuter never gets the ticket message.")
 S.append(notify_panel)
 S.append(ts("4xx by service (business rejections)",
@@ -373,10 +373,11 @@ rules_flow = [
          "warning", "mumbai-local-business", EXPIRY_PANEL, for_="2m"),
     rule("notification-drops", "Notification drops (booking confirmed, commuter not told)",
          f'sum(rate(http_server_duration_milliseconds_count{{{NOTIF},http_status_code=~"5.."}}[10m]))'
-         f' / sum(rate(http_server_duration_milliseconds_count{{{NOTIF}}}[10m])) > 0.05'
+         f' / sum(rate(http_server_duration_milliseconds_count{{{NOTIF}}}[10m])) > 0.20'
          f' and on() sum(increase(http_server_duration_milliseconds_count{{{NOTIF}}}[10m])) >= 20',
          "{{ $values.A.Value | humanizePercentage }} of ticket notifications failed in 10m",
          "Silent failure: the booking API still returns 200 CONFIRMED, but the commuter never receives the ticket message. "
+         "Threshold 20% sits above the starter's built-in NOTIFICATION_FAILURE_RATE=0.10, so normal load stays quiet. "
          "Guarded: at least 20 notifications in 10m.\n"
          f"Failed notifications: {TEMPO_NOTIFY}\nLogs: {LOKI_NOTIFY}",
          "warning", "mumbai-local-services", NOTIFY_PANEL, for_="5m"),
