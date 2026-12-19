@@ -30,6 +30,8 @@ services:
     restart: unless-stopped
     mem_limit: 192m
     environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
       PORT: 8005
     ports:
       - "8005:8005"
@@ -49,6 +51,8 @@ services:
     restart: unless-stopped
     mem_limit: 192m
     environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
       PORT: 8002
       DB_URL: mysql+pymysql://seat_user:seat_pass@mysql:3306/seat_db
       HOLD_SECONDS: ${HOLD_SECONDS:-30}
@@ -74,6 +78,8 @@ services:
     restart: unless-stopped
     mem_limit: 192m
     environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
       PORT: 8003
       DB_URL: mysql+pymysql://payment_user:payment_pass@mysql:3306/payment_db
       GATEWAY_URL: http://mock-gateway:8005
@@ -101,6 +107,8 @@ services:
     restart: unless-stopped
     mem_limit: 192m
     environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
       PORT: 8004
       DB_URL: mysql+pymysql://notification_user:notification_pass@mysql:3306/notification_db
       NOTIFICATION_DELAY_SECONDS: ${NOTIFICATION_DELAY_SECONDS:-0.5}
@@ -126,6 +134,8 @@ services:
     restart: unless-stopped
     mem_limit: 192m
     environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
       PORT: 8001
       DB_URL: mysql+pymysql://booking_user:booking_pass@mysql:3306/booking_db
       SEAT_SERVICE_URL: http://seat-service:8002
